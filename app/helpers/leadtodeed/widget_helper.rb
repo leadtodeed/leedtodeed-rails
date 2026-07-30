@@ -7,10 +7,11 @@ module Leadtodeed
     # The widget is loaded via the host app's importmap. The "leadtodeed-widget"
     # pin is set in the gem's config/importmap.rb at boot — by default it points
     # at the vendored asset, but if ENV["LEADTODEED_WIDGET_URL"] is set, the pin
-    # is replaced with that URL (e.g. a CDN-hosted build at
-    # https://leadtodeed.ai/widget/{hash}/leadtodeed-widget.js). The override
-    # must happen at boot because importmap rendering precedes any module
-    # imports — late inline scripts won't take effect.
+    # is replaced with that path resolved against ENV["LEADTODEED_BACKEND_URL"]
+    # (e.g. /widget/{hash}/leadtodeed-widget.js on https://tenant.leadtodeed.ai —
+    # see Leadtodeed::Rails::AssetUrl). The override must happen at boot because
+    # importmap rendering precedes any module imports — late inline scripts
+    # won't take effect.
     def leadtodeed_widget_tag
       return unless user_signed_in?
 

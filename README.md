@@ -19,7 +19,8 @@ gem "leadtodeed-rails"
 Set the environment variables:
 
 - `LEADTODEED_JWT_SECRET` — secret for signing JWT tokens
-- `LEADTODEED_BACKEND_URL` — your backend URL (e.g. `https://your-tenant.leadtodeed.ai`)
+- `LEADTODEED_BACKEND_URL` — your backend URL (e.g. `https://your-tenant.leadtodeed.ai`). Source of truth for the backend host: widget asset overrides are resolved against it.
+- `LEADTODEED_WIDGET_URL` — optional override for the bundled widget JS. Accepts a path (`/widget/{hash}/leadtodeed-widget.js`) or an absolute URL — either way only the path is kept and joined onto `LEADTODEED_BACKEND_URL` (without a backend URL the value is used verbatim).
 - `LEADTODEED_PRIMARY_COLOR` — widget accent color, hex (optional, defaults to `#8B5CF6`)
 
 Mount the engine in `config/routes.rb`:
