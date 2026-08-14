@@ -25,6 +25,19 @@ Metrics/MethodLength:
   Exclude:
     - "app/controllers/**/*"
 
+# Controller actions here are sequences of guard clauses — the branching IS
+# the logic, and splitting it makes the request lifecycle harder to follow,
+# not easier. Same rationale as the MethodLength exclusion above.
+Metrics/AbcSize:
+  Exclude:
+    - "app/controllers/**/*"
+
+# Keyword arguments do not have the readability problem a long positional
+# list has — each one is named at the call site. Counting them pushes APIs
+# towards an options hash, which is strictly worse.
+Metrics/ParameterLists:
+  CountKeywordArgs: false
+
 RSpec/MultipleExpectations:
   Max: 7
 

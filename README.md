@@ -23,6 +23,21 @@ Set the environment variables:
 - `LEADTODEED_WIDGET_URL` — optional override for the bundled widget JS. Accepts a path (`/widget/{hash}/leadtodeed-widget.js`) or an absolute URL — either way only the path is kept and joined onto `LEADTODEED_BACKEND_URL` (without a backend URL the value is used verbatim).
 - `LEADTODEED_PRIMARY_COLOR` — widget accent color, hex (optional, defaults to `#8B5CF6`)
 
+### Canary rollout
+
+Roll a new widget build out to specific people before everyone else:
+
+- `LEADTODEED_WIDGET_URL_CANARY` — the new widget JS (same path/URL semantics as `LEADTODEED_WIDGET_URL`; falls back to it when unset)
+- `LEADTODEED_CANARY_SUBS` — comma-separated principals to receive the canary, in JWT `sub` format (whatever your `#leadtodeed_attributes` returns, e.g. `123,staff_45`)
+
+Canary principals are served a second importmap with the canary pins. Pass it in your layout:
+
+```slim
+= javascript_importmap_tags "application", importmap: leadtodeed_importmap
+```
+
+Host apps that pin their own leadtodeed assets can join the scheme by reading the env var through `Leadtodeed::Rails::Canary.env("MY_ASSET_URL")` in their `config/importmap.rb` — the `_CANARY` sibling wins while the canary map is drawn.
+
 Mount the engine in `config/routes.rb`:
 
 ```ruby
@@ -96,6 +111,119 @@ Pass `{ link, text }` to show a link, or `null` to skip. To wire it up, override
         done({ link: data.link, text: data.display_name })
       } catch(e) { done(null) }
     }
+```
+
+## Scheduled calls (meetings)
+
+Book a call and the platform rings the fee earner at that time, dials the
+other parties, bridges everyone, and records it.
+
+```ruby
+meeting_id = Leadtodeed.meetings.create(
+  start_time: 2.hours.from_now,
+  participants: [
+    # Dial order. The first is rung first and alone, and hears the
+    # announcement before anyone else is dialled.
+    { id: fee_earner.id.to_s,
+      consent_to_be_called_given_at: fee_earner.created_at },
+    { id: client.id.to_s,
+      phone: client.phone,                  # strict E.164, leading +
+      name: client.full_name,
+      consent_to_be_called_given_at: client.consent_given_at }
+  ],
+  metadata: { "referral_slug" => referral.slug },
+  idempotency_key: "referral-#{referral.id}-#{params[:click_token]}"
+)
+```
+
+**There is no privileged participant.** The first is simply the one rung
+first — not necessarily staff, not necessarily a user of your app, not
+necessarily whoever asked for the call.
+
+**How someone is reached is derived.** If `id` resolves to an extension on the
+platform, that is dialled; otherwise `phone` is. One of the two is required
+and both may be given. A participant can be a bare number belonging to
+someone with no account anywhere.
+
+`consent_to_be_called_given_at` is required for **every** participant and must
+be in the past. Source it from a stored consent record — never `Time.current`
+in the form, which records that the form was submitted, not that anyone
+consented.
+
+### Two ids
+
+`create` returns the **meeting id** — the booking. A booking produces one
+call, or two when the first goes unanswered and the platform retries once.
+The **call id** is what keys the recording and the transcript; it arrives in
+the callbacks and is listed by `get(id)`.
+
+Errors are typed, so a controller can respond to each properly:
+
+```ruby
+rescue Leadtodeed::Meetings::ValidationError => e
+  e.details            # [{"field" => "participants[0].phone", "code" => "not_e164"}]
+rescue Leadtodeed::Meetings::MeetingConflictError => e
+  e.meeting_id         # the booking already in the way — link to it
+rescue Leadtodeed::Meetings::NotCancellableError => e
+  e.status_name        # "running" — the call started; it runs its course
+```
+
+Also `.get(id)`, `.cancel(id)`, `.recording_url(meeting_id, call_id)` (stable,
+needs the auth header) and `.recording_location(meeting_id, call_id)` (follows
+the redirect and returns the short-lived presigned URL). Both take a call id
+because a retried booking has two recordings.
+
+### Callbacks
+
+The engine mounts `POST /api/leadtodeed/callbacks`. It verifies the platform's
+JWT, dedupes on the event id, and dispatches — so a host app writes handlers
+and nothing else:
+
+```ruby
+# config/initializers/leadtodeed.rb
+Leadtodeed.callbacks do |events|
+  events.subscribe "meeting.completed" do |event|
+    # event.meeting_id is the booking; event.call_id is the attempt, and
+    # what the recording and transcript are keyed on.
+    Referral.find_by(slug: event.metadata["referral_slug"])
+            &.record_call!(event.meeting_id, event.call_id)
+  end
+
+  events.subscribe "meeting.failed" do |event|
+    Notifier.call_failed(event.meeting_id, event.fail_reason)
+  end
+
+  events.all AuditLogger.new    # blocks or anything responding to #call
+end
+```
+
+Types: `meeting.running`, `meeting.completed`, `meeting.failed`,
+`meeting.cancelled`.
+
+**`meeting.completed` means the recording is fetchable**, not just that the
+call ended — the platform holds it until both are true, so a handler can go
+straight for the recording without racing the transcode.
+
+**A retried attempt produces no callback.** A no-answer is retried once, about
+five minutes later, and the booking stays running in between. You hear
+`meeting.failed` once, after the retry is used up — not for each attempt.
+
+Rules the engine enforces so you don't have to:
+
+- an unknown `type` gets a 2xx and is ignored, so the platform can ship new
+  event types before your app knows about them;
+- a handler that raises produces a 5xx, so the platform retries;
+- delivery is at-least-once, so **handlers must be idempotent** — the dedupe
+  cache is an optimisation, not a guarantee.
+
+Configuration defaults from the env vars you already set for the widget
+(`LEADTODEED_JWT_SECRET`, `LEADTODEED_BACKEND_URL`). Override in an
+initializer if needed:
+
+```ruby
+Leadtodeed::Rails.configure do |c|
+  c.meetings_url = "https://homey.leadtodeed.ai/meetings"
+end
 ```
 
 ## Development
